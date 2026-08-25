@@ -1,0 +1,65 @@
+name: 'SafeWeave Security Scan'
+description: 'Scan your code for secrets, vulnerable dependencies, and code issues with SafeWeave (SAST, secrets, deps free; 8 scanners on Pro).'
+author: 'SafeWeave'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  fail-on:
+    description: 'Fail the check on findings at this severity or worse (critical | high | medium)'
+    required: false
+    default: 'high'
+  format:
+    description: 'Scan output format written to disk (sarif recommended for GitHub code scanning)'
+    required: false
+    default: 'sarif'
+  directory:
+    description: 'Directory to scan'
+    required: false
+    default: ${{ github.workspace }}
+  license-key:
+    description: 'SafeWeave license key (optional; unlocks all 8 scanners). Passed as an env var, never echoed.'
+    required: false
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run SafeWeave scan
+      id: scan
+      shell: bash
+      env:
+        SAFEWEAVE_LICENSE_KEY: ${{ inputs.license-key }}
+      run: |
+        set +e
+        npx -y safeweave-mcp@0.7.0 scan "${{ inputs.directory }}" \
+          --format "${{ inputs.format }}" \
+          --fail-on "${{ inputs.fail-on }}" > "safeweave.${{ inputs.format }}"
+        echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Summarize findings
+      if: ${{ always() && inputs.format == 'sarif' }}
+      shell: bash
+      run: |
+        node -e '
+          try {
+            const s = JSON.parse(require("fs").readFileSync("safeweave.sarif","utf8"));
+            const r = (s.runs && s.runs[0] && s.runs[0].results) || [];
+            const by = {error:0,warning:0,note:0};
+            for (const x of r) by[x.level||"note"] = (by[x.level||"note"]||0)+1;
+            console.log(`SafeWeave: ${r.length} finding(s) — ${by.error} error, ${by.warning} warning, ${by.note} note`);
+          } catch (e) { console.log("SafeWeave: no SARIF summary available (" + e.message + ")"); }
+        '
+
+    - name: Upload SARIF to code scanning
+      if: ${{ always() && inputs.format == 'sarif' }}
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: safeweave.sarif
+
+    - name: Enforce severity gate
+      if: ${{ always() }}
+      shell: bash
+      run: exit ${{ steps.scan.outputs.exit_code }}
