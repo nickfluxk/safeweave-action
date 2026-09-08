@@ -29,13 +29,20 @@ runs:
     - name: Run SafeWeave scan
       id: scan
       shell: bash
+      # All inputs pass through env vars, never ${{ }} interpolation inside the
+      # script: a workflow may compute them from attacker-controlled context
+      # (branch names, PR titles), and textual expansion into bash is a shell
+      # injection sink.
       env:
         SAFEWEAVE_LICENSE_KEY: ${{ inputs.license-key }}
+        SW_DIRECTORY: ${{ inputs.directory }}
+        SW_FORMAT: ${{ inputs.format }}
+        SW_FAIL_ON: ${{ inputs.fail-on }}
       run: |
         set +e
-        npx -y safeweave-mcp@0.7.0 scan "${{ inputs.directory }}" \
-          --format "${{ inputs.format }}" \
-          --fail-on "${{ inputs.fail-on }}" > "safeweave.${{ inputs.format }}"
+        npx -y safeweave-mcp@0.7.0 scan "$SW_DIRECTORY" \
+          --format "$SW_FORMAT" \
+          --fail-on "$SW_FAIL_ON" > "safeweave.$SW_FORMAT"
         echo "exit_code=$?" >> "$GITHUB_OUTPUT"
 
     - name: Summarize findings
